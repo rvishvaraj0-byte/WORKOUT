@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REK FITNESS: 3D muscle map</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#000;--panel:#17191b;--line:#303438;--text:#eef1f2;--dim:#9ba3a8;--neon:#39ff14}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Barlow,system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
+h1,h2{font-family:'Barlow Condensed',Impact,sans-serif;margin:0;line-height:1.1}
+h2{font-size:2.4rem;color:var(--neon)}
+main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+#stage{position:relative;height:80vh;min-height:420px}
+canvas{display:block;touch-action:none;cursor:grab}
+#views{position:absolute;left:12px;bottom:12px;display:flex;gap:8px}
+button,input{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--neon)}
+button[aria-pressed=true]{background:var(--neon);color:#000}
+aside{background:var(--panel);padding:20px;height:80vh;min-height:420px;overflow:auto}
+#list{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}
+#list button{background:var(--bg);padding:4px 10px}
+#list button[aria-pressed=true]{background:var(--neon)}
+li{margin-bottom:8px}ul{padding-left:18px}small{color:var(--dim);display:block}
+@media(max-width:760px){main{grid-template-columns:1fr}#stage{height:65vh}aside{height:auto}}
+</style>
+</head>
+<body>
+<header><h1>REK FITNESS</h1><input id="q" type="search" placeholder="Search muscle, exercise or equipment" aria-label="Search"></header>
+<main>
+<div id="stage"><div id="views"><button id="front">Front view</button><button id="back">Back view</button></div></div>
+<aside><div id="list"></div><div id="info" aria-live="polite"><h2>Tap a muscle</h2><p>Drag to rotate. Scroll or pinch to zoom.</p></div></aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// name, what it does, form tip, exercises as "Name,level(1-3),equipment"
+const M={
+chest:["Chest","Pushes the arms forward and brings them together.","Keep shoulder blades pulled back; don't bounce the bar.","Push-ups,1,Bodyweight;Pec Deck Fly,1,Machine;Bench Press,2,Barbell;Incline Dumbbell Press,2,Dumbbells;Chest Fly,2,Dumbbells;Cable Crossover,2,Cables;Decline Bench Press,3,Barbell"],
+fdelt:["Front deltoids","Raise the arm forward and help press overhead.","Brace your abs instead of arching your lower back.","Front Raises,1,Dumbbells;Shoulder Press,2,Dumbbells;Lateral Raises (side delts),1,Dumbbells"],
+biceps:["Biceps","Bend the elbow and turn the palm up.","Keep elbows by your sides and don't swing.","Dumbbell Curl,1,Dumbbells;Hammer Curl,1,Dumbbells;Barbell Curl,2,Barbell;Preacher Curl,2,EZ bar and bench;Concentration Curl,2,Dumbbell"],
+forearms:["Forearms","Control the wrist and grip.","Start light and move only at the wrist.","Wrist Curl,1,Dumbbells;Reverse Curl,2,Barbell;Farmer's Carry,1,Dumbbells"],
+abs:["Abs","Flex the trunk and brace the spine.","Don't pull on your neck.","Crunches,1,Bodyweight;Plank,1,Bodyweight;Reverse Crunch,2,Bodyweight;Cable Crunch,2,Cables;Leg Raises,3,Bodyweight"],
+obliques:["Obliques","Rotate and side-bend the trunk, and resist twisting.","Move slowly; avoid jerking the twist.","Side Plank,1,Bodyweight;Pallof Press,2,Cables;Hanging Oblique Raise,3,Pull-up bar"],
+quads:["Quadriceps","Straighten the knee.","Keep knees tracking over your toes, heels down.","Leg Press,1,Machine;Leg Extension,1,Machine;Squats,2,Barbell;Bulgarian Split Squat,3,Dumbbells"],
+calves:["Calves","Point the foot and support walking and jumping.","Use the full range and pause at the top.","Standing Calf Raises,1,Machine;Seated Calf Raises,1,Machine;Single-leg Calf Raise,2,Bodyweight"],
+traps:["Trapezius","Moves and steadies the shoulder blades.","Shrug straight up; don't roll the shoulders.","Dumbbell Shrug,1,Dumbbells;Face Pulls,2,Cables;Barbell Shrug,2,Barbell"],
+rdelt:["Rear deltoids","Pull the arm backward and out.","Use light weight and lead with the elbows.","Reverse Pec Deck,1,Machine;Face Pulls,2,Cables;Bent-over Reverse Fly,2,Dumbbells"],
+triceps:["Triceps","Straighten the elbow.","Keep upper arms still.","Triceps Pushdown,1,Cables;Overhead Extension,2,Dumbbell;Close-Grip Bench Press,2,Barbell;Skull Crushers,3,EZ bar"],
+lats:["Latissimus dorsi","Pull the arms down and back.","Drive elbows down instead of yanking with your hands.","Lat Pulldown,1,Cables;Seated Cable Row,1,Cables;Dumbbell Row,2,Dumbbell;Barbell Row,2,Barbell;Pull-ups,3,Pull-up bar"],
+lowerback:["Lower back","Extends and stabilises the spine.","Keep a neutral spine; stop if you feel sharp pain.","Bird Dog,1,Bodyweight;Back Extension,2,Bench;Deadlift,3,Barbell"],
+glutes:["Glutes","Extend and rotate the hip.","Squeeze at the top without over-arching.","Glute Bridge,1,Bodyweight;Hip Thrust,2,Barbell;Romanian Deadlift,2,Barbell"],
+hams:["Hamstrings","Bend the knee and extend the hip.","Hinge at the hips with a flat back.","Leg Curl,1,Machine;Romanian Deadlift,2,Barbell;Nordic Curl,3,Partner or anchor"]};
+const L=["","Beginner","Intermediate","Advanced"],R=["","2–3 sets of 10–15","3–4 sets of 8–12","3–5 sets of 5–10"];
+const $=id=>document.getElementById(id),meshes=[];
+let sel,paint=()=>{};
+for(const k in M){const b=document.createElement("button");b.textContent=M[k][0];b.id="m-"+k;b.onclick=()=>pick(k);$("list").append(b)}
+function pick(k){
+  sel=k;const [name,does,tip,ex]=M[k];
+  for(const b of $("list").children)b.setAttribute("aria-pressed",b.id=="m-"+k);
+  const rows=ex.split(";").map(e=>e.split(",")).sort((a,b)=>a[1]-b[1]);
+  $("info").innerHTML=`<h2>${name}</h2><p>${does}</p><p><strong>Form and safety:</strong> ${tip}</p><ul>`+rows.map(([n,l,q])=>`<li>${n}<small>${L[l]}, ${q}. ${n.includes("Plank")?"3 holds of 20–45 seconds":R[l]}</small></li>`).join("")+"</ul>";
+  paint();
+}
+$("q").oninput=e=>{
+  const s=e.target.value.trim().toLowerCase();let first;
+  for(const k in M){const hit=(M[k][0]+M[k][3]).toLowerCase().includes(s);$("m-"+k).hidden=!hit;if(hit&&!first)first=k}
+  if(s&&first)pick(first);
+  else if(s)$("info").innerHTML="<p>No match. Try “curl”, “cables” or “back”.</p>";
+};
+try{
+  const st=$("stage"),ren=new THREE.WebGLRenderer({antialias:true,alpha:true});
+  ren.setPixelRatio(Math.min(devicePixelRatio,2));st.prepend(ren.domElement);
+  const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(35,1,.1,100),body=new THREE.Group();
+  sc.add(body,new THREE.HemisphereLight(0xffffff,0x222233,.85));
+  const d=new THREE.DirectionalLight(0xffffff,.6);d.position.set(3,6,8);sc.add(d);
+  const geo=new THREE.SphereGeometry(1,28,20);
+  function blob(x,y,z,a,b,c,rz=0,key){
+    const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:key?0x8b6f6f:0x565b60,roughness:.6}));
+    m.position.set(x,y,z);m.scale.set(a,b,c);m.rotation.z=rz;m.userData.key=key;body.add(m);meshes.push(m);
+  }
+  blob(0,6.75,0,.33,.42,.35);blob(0,6.25,0,.19,.32,.19);
+  blob(0,5.2,0,.75,.8,.38);blob(0,4.4,0,.52,.7,.3);blob(0,3.7,0,.62,.45,.34);
+  for(const s of [-1,1]){
+    blob(s*1.08,5.1,0,.17,.62,.17,s*.2);blob(s*1.4,3.2,0,.13,.23,.1);
+    blob(s*.37,2.75,0,.25,.92,.25,s*.05);blob(s*.45,1.2,0,.14,.9,.15);blob(s*.47,.25,.14,.19,.14,.4);
+    const mu=(k,x,y,z,a,b,c,r=0)=>blob(s*x,y,z,a,b,c,s*r,k);
+    mu("chest",.33,5.43,.29,.37,.27,.17);
+    for(const y of [4.85,4.57,4.29])mu("abs",.14,y,.27,.13,.135,.1);
+    mu("obliques",.41,4.45,.15,.13,.42,.15,-.15);
+    mu("traps",.27,5.82,-.22,.36,.22,.18,-.4);
+    mu("lats",.43,4.95,-.24,.27,.58,.17,-.3);
+    mu("lowerback",.15,4.3,-.24,.14,.36,.12);
+    mu("glutes",.27,3.6,-.25,.31,.33,.23);
+    mu("fdelt",.93,5.63,.12,.25,.31,.2,.25);
+    mu("rdelt",.93,5.63,-.12,.25,.31,.2,.25);
+    mu("biceps",1.09,5.05,.12,.17,.39,.15,.2);
+    mu("triceps",1.09,5.05,-.12,.18,.43,.15,.2);
+    mu("forearms",1.28,3.98,0,.18,.58,.18,.18);
+    mu("quads",.39,2.75,.13,.25,.74,.2,.05);
+    mu("hams",.39,2.75,-.13,.24,.72,.19,.05);
+    mu("calves",.45,1.45,-.07,.2,.48,.2);
+  }
+  paint=()=>meshes.forEach(m=>{const k=m.userData.key;if(!k)return;const on=k===sel;m.material.color.set(on?0x39ff14:0x8b6f6f);m.material.emissive.set(on?0x147a08:0)});
+  let zoom=13,target=0;
+  const size=()=>{const w=st.clientWidth,h=st.clientHeight;ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()};
+  addEventListener("resize",size);size();
+  const clamp=z=>zoom=Math.max(5,Math.min(18,z)),ptr=new Map();
+  let moved=0,gap=0;const c=ren.domElement,ray=new THREE.Raycaster();
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);if(!ptr.size)moved=0;else moved=99;ptr.set(e.pointerId,e);gap=0};
+  c.onpointermove=e=>{
+    const p=ptr.get(e.pointerId);if(!p)return;const dx=e.clientX-p.clientX;moved+=Math.abs(dx)+Math.abs(e.clientY-p.clientY);ptr.set(e.pointerId,e);
+    if(ptr.size==1)target=body.rotation.y+=dx*.01;
+    else{const [a,b]=[...ptr.values()],g=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(gap)clamp(zoom*gap/g);gap=g}
+  };
+  c.onpointerup=e=>{
+    ptr.delete(e.pointerId);if(moved>6)return;
+    const r=c.getBoundingClientRect();
+    ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2},cam);
+    const hit=ray.intersectObjects(meshes)[0];if(hit&&hit.object.userData.key)pick(hit.object.userData.key);
+  };
+  c.onpointercancel=e=>ptr.delete(e.pointerId);
+  c.addEventListener("wheel",e=>{e.preventDefault();clamp(zoom+e.deltaY*.01)},{passive:false});
+  const turn=a=>target=a+Math.round((body.rotation.y-a)/(2*Math.PI))*2*Math.PI;
+  $("front").onclick=()=>turn(0);$("back").onclick=()=>turn(Math.PI);
+  (function loop(){requestAnimationFrame(loop);if(!ptr.size)body.rotation.y+=(target-body.rotation.y)*.12;cam.position.set(0,3.6,zoom);ren.render(sc,cam)})();
+}catch(e){
+  $("stage").innerHTML="<p style='padding:20px'>The 3D view couldn't load. Check your internet connection and WebGL support. You can still pick a muscle from the list.</p>";
+}
+</script>
+</body>
+</html>
